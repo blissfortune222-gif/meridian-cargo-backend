@@ -3,6 +3,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import { ApolloServer } from "@apollo/server";
 import { expressMiddleware } from "@apollo/server/express4";
+
 import { typeDefs } from "./graphql/typeDefs";
 import { resolvers } from "./graphql/resolvers";
 import { buildContext } from "./graphql/context";
@@ -16,22 +17,66 @@ async function startServer(): Promise<void> {
 
   const app = express();
 
+  // Trust Render's reverse proxy for secure production cookies.
+  if (env.isProduction) {
+    app.set("trust proxy", 1);
+  }
+
+  // Allowed frontend origins.
+  const frontendUrl = process.env.FRONTEND_URL;
+
+  if (!frontendUrl) {
+    throw new Error("FRONTEND_URL is not configured");
+  }
+
+  const allowedOrigins = [
+    frontendUrl.replace(/\/$/, ""),
+    ...(env.isProduction ? [] : ["http://localhost:5173"]),
+  ];
+
+  // CORS must run before GraphQL and other routes.
   app.use(
     cors({
-      origin: process.env.FRONTEND_URL,
+      origin: (origin, callback) => {
+        // Allow requests without an Origin header, such as server-to-server requests.
+        if (!origin) {
+          return callback(null, true);
+        }
+
+        if (allowedOrigins.includes(origin.replace(/\/$/, ""))) {
+          return callback(null, true);
+        }
+
+        console.error("[CORS] Blocked origin:", origin);
+
+        return callback(new Error("Origin not allowed by CORS"));
+      },
       credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization"],
     }),
   );
+
   app.use(cookieParser(env.cookieSecret));
+
   app.use(express.json({ limit: "1mb" }));
+
   app.use(express.urlencoded({ extended: true }));
 
-  app.use("/graphql", apiLimiter);
-  // Stricter limit on auth-related mutation paths is enforced at the GraphQL layer via resolvers;
-  // for transport-level limiting we apply a general limiter above.
+  // Health check
+  app.get("/health", (_req, res) => {
+    res.status(200).json({
+      status: "ok",
+      environment: env.nodeEnv,
+    });
+  });
 
+  // Rate limiting
+  app.use("/graphql", apiLimiter);
+
+  app.use("/auth", authLimiter);
+
+  // Apollo Server
   const apolloServer = new ApolloServer({
     typeDefs,
     resolvers,
@@ -44,25 +89,26 @@ async function startServer(): Promise<void> {
     "/graphql",
     expressMiddleware(apolloServer, {
       context: async ({ req, res }) =>
-        buildContext({ req: req as any, res: res as any }),
+        buildContext({
+          req: req as any,
+          res: res as any,
+        }),
     }),
   );
 
-  app.get("/health", (_req, res) => {
-    res.json({ status: "ok", env: env.nodeEnv });
-  });
-
-  // Apply auth limiter to a lightweight auth ping route (kept for future REST endpoints).
-  app.use("/auth", authLimiter);
-
   app.use(notFoundHandler);
+
   app.use(errorHandler);
 
-  app.listen(env.port, () => {
-    console.log(
-      `[server] Meridian Cargo API ready at http://localhost:${env.port}/graphql`,
-    );
+  const PORT = env.port;
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log("--------------------------------------");
+    console.log("[server] Meridian Cargo API started");
+    console.log(`[server] Port: ${PORT}`);
     console.log(`[server] Environment: ${env.nodeEnv}`);
+    console.log("[server] Allowed frontend origins:", allowedOrigins);
+    console.log("--------------------------------------");
   });
 }
 
