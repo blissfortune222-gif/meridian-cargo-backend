@@ -17,38 +17,43 @@ async function startServer(): Promise<void> {
 
   const app = express();
 
+  // Trust Render's reverse proxy for secure production cookies.
   if (env.isProduction) {
     app.set("trust proxy", 1);
   }
 
+  // Allowed frontend origins.
+  const frontendUrl = process.env.FRONTEND_URL;
+
+  if (!frontendUrl) {
+    throw new Error("FRONTEND_URL is not configured");
+  }
+
   const allowedOrigins = [
-    env.frontendUrl.replace(/\/$/, ""),
-    "https://meridian-cargo-shipment.vercel.app",
-    "https://meridian-cargo-b98j1rlvt-meridian-57b7.vercel.app",
+    frontendUrl.replace(/\/$/, ""),
+    ...(env.isProduction
+      ? []
+      : [
+          "https://meridian-cargo-shipment.vercel.app",
+          "http://localhost:5173",
+        ]),
   ];
 
-  // Allow this project's Vercel preview deployments.
-  const vercelPreviewPattern =
-    /^https:\/\/meridian-cargo-[a-z0-9-]+-meridian-57b7\.vercel\.app$/i;
-
+  // CORS must run before GraphQL and other routes.
   app.use(
     cors({
       origin: (origin, callback) => {
+        // Allow requests without an Origin header, such as server-to-server requests.
         if (!origin) {
           return callback(null, true);
         }
 
-        const normalizedOrigin = origin.replace(/\/$/, "");
-
-        const isAllowed =
-          allowedOrigins.includes(normalizedOrigin) ||
-          vercelPreviewPattern.test(normalizedOrigin);
-
-        if (isAllowed) {
+        if (allowedOrigins.includes(origin.replace(/\/$/, ""))) {
           return callback(null, true);
         }
 
         console.error("[CORS] Blocked origin:", origin);
+
         return callback(new Error("Origin not allowed by CORS"));
       },
       credentials: true,
@@ -58,9 +63,12 @@ async function startServer(): Promise<void> {
   );
 
   app.use(cookieParser(env.cookieSecret));
+
   app.use(express.json({ limit: "1mb" }));
+
   app.use(express.urlencoded({ extended: true }));
 
+  // Health check
   app.get("/health", (_req, res) => {
     res.status(200).json({
       status: "ok",
@@ -68,9 +76,12 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // Rate limiting
   app.use("/graphql", apiLimiter);
+
   app.use("/auth", authLimiter);
 
+  // Apollo Server
   const apolloServer = new ApolloServer({
     typeDefs,
     resolvers,
@@ -91,6 +102,7 @@ async function startServer(): Promise<void> {
   );
 
   app.use(notFoundHandler);
+
   app.use(errorHandler);
 
   const PORT = env.port;
@@ -101,7 +113,6 @@ async function startServer(): Promise<void> {
     console.log(`[server] Port: ${PORT}`);
     console.log(`[server] Environment: ${env.nodeEnv}`);
     console.log("[server] Allowed frontend origins:", allowedOrigins);
-    console.log("[server] Vercel preview origins enabled");
     console.log("--------------------------------------");
   });
 }
