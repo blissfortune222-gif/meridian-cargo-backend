@@ -23,32 +23,31 @@ async function startServer(): Promise<void> {
   }
 
   // Allowed frontend origins.
-  const frontendUrl = process.env.FRONTEND_URL;
-
-  if (!frontendUrl) {
-    throw new Error("FRONTEND_URL is not configured");
-  }
-
   const allowedOrigins = [
-    frontendUrl.replace(/\/$/, ""),
-    ...(env.isProduction
-      ? []
-      : [
-          "https://meridian-cargo-shipment.vercel.app",
-          "http://localhost:5173",
-        ]),
+    env.frontendUrl.replace(/\/$/, ""),
+    "https://meridian-cargo-shipment.vercel.app",
   ];
 
-  // CORS must run before GraphQL and other routes.
+  // Allow Vercel preview deployments for this project only.
+  const vercelPreviewPattern =
+    /^https:\/\/meridian-cargo-[a-z0-9-]+-meridian-57b7\.vercel\.app$/;
+
+  // CORS - configure this ONCE, before all routes.
   app.use(
     cors({
       origin: (origin, callback) => {
-        // Allow requests without an Origin header, such as server-to-server requests.
+        // Allow requests without an Origin header.
         if (!origin) {
           return callback(null, true);
         }
 
-        if (allowedOrigins.includes(origin.replace(/\/$/, ""))) {
+        const normalizedOrigin = origin.replace(/\/$/, "");
+
+        const isAllowed =
+          allowedOrigins.includes(normalizedOrigin) ||
+          vercelPreviewPattern.test(normalizedOrigin);
+
+        if (isAllowed) {
           return callback(null, true);
         }
 
@@ -113,6 +112,7 @@ async function startServer(): Promise<void> {
     console.log(`[server] Port: ${PORT}`);
     console.log(`[server] Environment: ${env.nodeEnv}`);
     console.log("[server] Allowed frontend origins:", allowedOrigins);
+    console.log("[server] Vercel preview origins enabled");
     console.log("--------------------------------------");
   });
 }
