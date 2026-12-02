@@ -22,20 +22,14 @@ async function startServer(): Promise<void> {
     app.set("trust proxy", 1);
   }
 
-  const frontendUrl = process.env.FRONTEND_URL;
-
-  if (!frontendUrl) {
-    throw new Error("FRONTEND_URL is not configured");
-  }
+  const frontendUrl = env.frontendUrl.replace(/\/$/, "");
 
   const allowedOrigins = [
-    frontendUrl.replace(/\/$/, ""),
+    frontendUrl,
     "https://meridian-cargo-shipment.vercel.app",
-    "https://meridian-cargo-b98j1rlvt-meridian-57b7.vercel.app",
     "http://localhost:5173",
   ];
 
-  // Allow preview deployments belonging to this Vercel project.
   const vercelPreviewPattern =
     /^https:\/\/meridian-cargo-[a-z0-9-]+-meridian-57b7\.vercel\.app$/i;
 
