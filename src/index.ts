@@ -22,7 +22,6 @@ async function startServer(): Promise<void> {
     app.set("trust proxy", 1);
   }
 
-  // Allowed frontend origins.
   const frontendUrl = process.env.FRONTEND_URL;
 
   if (!frontendUrl) {
@@ -31,24 +30,29 @@ async function startServer(): Promise<void> {
 
   const allowedOrigins = [
     frontendUrl.replace(/\/$/, ""),
-    ...(env.isProduction
-      ? []
-      : [
-          "https://meridian-cargo-shipment.vercel.app",
-          "http://localhost:5173",
-        ]),
+    "https://meridian-cargo-shipment.vercel.app",
+    "https://meridian-cargo-b98j1rlvt-meridian-57b7.vercel.app",
+    "http://localhost:5173",
   ];
 
-  // CORS must run before GraphQL and other routes.
+  // Allow preview deployments belonging to this Vercel project.
+  const vercelPreviewPattern =
+    /^https:\/\/meridian-cargo-[a-z0-9-]+-meridian-57b7\.vercel\.app$/i;
+
   app.use(
     cors({
       origin: (origin, callback) => {
-        // Allow requests without an Origin header, such as server-to-server requests.
         if (!origin) {
           return callback(null, true);
         }
 
-        if (allowedOrigins.includes(origin.replace(/\/$/, ""))) {
+        const normalizedOrigin = origin.replace(/\/$/, "");
+
+        const isAllowed =
+          allowedOrigins.includes(normalizedOrigin) ||
+          vercelPreviewPattern.test(normalizedOrigin);
+
+        if (isAllowed) {
           return callback(null, true);
         }
 
