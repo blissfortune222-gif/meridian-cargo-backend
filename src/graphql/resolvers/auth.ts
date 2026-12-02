@@ -7,6 +7,8 @@ import {
   updateProfile,
   changePassword,
   setAccountActive,
+  forgotPassword,
+  resetPasswordWithOtp,
   type AuthUser,
 } from "../../services/authService";
 
@@ -15,7 +17,6 @@ import { AuthenticationError, ForbiddenError } from "../../utils/validators";
 import { env } from "../../config/env";
 
 // Supports both plain AuthUser objects and Mongoose documents.
-// Never calls toObject() on a plain JavaScript object.
 function formatUser(user: AuthUser | UserDocument) {
   const source = user as AuthUser & Partial<UserDocument>;
 
@@ -24,9 +25,6 @@ function formatUser(user: AuthUser | UserDocument) {
   if (!id) {
     throw new Error("Invalid user data: missing user ID.");
   }
-
-  const createdAt = source.createdAt;
-  const updatedAt = source.updatedAt;
 
   return {
     id: String(id),
@@ -37,8 +35,8 @@ function formatUser(user: AuthUser | UserDocument) {
     country: source.country ?? null,
     role: source.role,
     isActive: source.isActive,
-    createdAt: new Date(createdAt).toISOString(),
-    updatedAt: new Date(updatedAt).toISOString(),
+    createdAt: new Date(source.createdAt).toISOString(),
+    updatedAt: new Date(source.updatedAt).toISOString(),
   };
 }
 
@@ -163,6 +161,27 @@ export const authResolvers = {
       );
 
       return true;
+    },
+
+    // REQUEST PASSWORD RESET OTP
+    forgotPassword: async (_parent: unknown, { email }: { email: string }) => {
+      return forgotPassword(email);
+    },
+
+    // VERIFY OTP AND RESET PASSWORD
+    resetPasswordWithOtp: async (
+      _parent: unknown,
+      {
+        email,
+        otp,
+        newPassword,
+      }: {
+        email: string;
+        otp: string;
+        newPassword: string;
+      },
+    ) => {
+      return resetPasswordWithOtp(email, otp, newPassword);
     },
 
     // ACTIVATE / DEACTIVATE CUSTOMER

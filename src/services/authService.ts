@@ -1,6 +1,10 @@
+import crypto from "crypto";
+
 import { User, UserDocument, UserRole } from "../models/User";
 import { hashPassword, comparePassword } from "../utils/password";
 import { generateToken } from "../utils/generateToken";
+import { sendPasswordResetOtp } from "./emailService";
+import { env } from "../config/env";
 
 import {
   validateEmail,
@@ -43,10 +47,6 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-/**
- * Convert a Mongoose user document into a safe frontend user.
- * Never return passwordHash.
- */
 function formatAuthUser(user: UserDocument): AuthUser {
   return {
     id: user._id.toString(),
@@ -63,6 +63,15 @@ function formatAuthUser(user: UserDocument): AuthUser {
 }
 
 /**
+ * Hash an OTP using a server-side secret.
+ * This prevents someone with database access from
+ * easily recovering six-digit OTPs.
+ */
+function hashOtp(otp: string): string {
+  return crypto.createHmac("sha256", env.jwtSecret).update(otp).digest("hex");
+}
+
+/**
  * Register a new customer.
  */
 export async function registerCustomer(
@@ -75,14 +84,12 @@ export async function registerCustomer(
   validateEmail(email);
   validatePassword(input.password);
 
-  // Check whether this email already exists.
   const existingUser = await User.findOne({ email });
 
   if (existingUser) {
     throw new ConflictError("Email already registered");
   }
 
-  // Hash the password before saving.
   const passwordHash = await hashPassword(input.password);
 
   try {
@@ -107,7 +114,6 @@ export async function registerCustomer(
       user: formatAuthUser(user),
     };
   } catch (error: any) {
-    // Handle duplicate-key errors, including concurrent registrations.
     if (error?.code === 11000) {
       throw new ConflictError("Email already registered");
     }
@@ -155,6 +161,170 @@ export async function login(
     token,
     user: formatAuthUser(user),
   };
+}
+
+/**
+ * Request a six-digit password reset OTP.
+ *
+ * Always returns true for a valid email input,
+ * including when the email is not registered.
+ */
+export async function forgotPassword(email: string): Promise<boolean> {
+  const normalizedEmail = normalizeEmail(email);
+
+  validateEmail(normalizedEmail);
+
+  const user = await User.findOne({
+    email: normalizedEmail,
+  });
+
+  // Do not reveal whether the email is registered.
+  if (!user) {
+    return true;
+  }
+
+  // Generate a cryptographically secure six-digit OTP.
+  const otp = crypto.randomInt(100000, 1000000).toString();
+
+  // Store only the HMAC hash.
+  user.passwordResetOtpHash = hashOtp(otp);
+
+  // OTP expires after 10 minutes.
+  user.passwordResetOtpExpires = new Date(Date.now() + 10 * 60 * 1000);
+
+  // Reset incorrect attempt counter.
+  user.passwordResetOtpAttempts = 0;
+
+  await user.save();
+
+  try {
+    await sendPasswordResetOtp(user.email, otp);
+  } catch (error) {
+    // Remove the OTP if email delivery fails.
+    user.passwordResetOtpHash = undefined;
+    user.passwordResetOtpExpires = undefined;
+    user.passwordResetOtpAttempts = 0;
+
+    await user.save();
+
+    console.error("Password reset email delivery failed:", error);
+
+    throw new Error("Unable to send your verification code. Please try again.");
+  }
+
+  return true;
+}
+
+/**
+ * Reset password using a six-digit OTP.
+ *
+ * OTP expires after 10 minutes.
+ * Maximum of five incorrect attempts.
+ * OTP can only be used once.
+ */
+export async function resetPasswordWithOtp(
+  email: string,
+  otp: string,
+  newPassword: string,
+): Promise<boolean> {
+  const normalizedEmail = normalizeEmail(email);
+  const normalizedOtp = otp.trim();
+
+  validateEmail(normalizedEmail);
+  validateNonEmpty(normalizedOtp, "Verification code");
+  validatePassword(newPassword);
+
+  if (!/^\d{6}$/.test(normalizedOtp)) {
+    throw new ValidationError("Enter a valid 6-digit verification code.");
+  }
+
+  const user = await User.findOne({
+    email: normalizedEmail,
+  }).select(
+    "+passwordHash +passwordResetOtpHash +passwordResetOtpExpires +passwordResetOtpAttempts",
+  );
+
+  if (!user || !user.passwordResetOtpHash || !user.passwordResetOtpExpires) {
+    throw new ValidationError(
+      "Invalid or expired verification code. Please request a new code.",
+    );
+  }
+
+  // Check expiration.
+  if (user.passwordResetOtpExpires.getTime() <= Date.now()) {
+    user.passwordResetOtpHash = undefined;
+    user.passwordResetOtpExpires = undefined;
+    user.passwordResetOtpAttempts = 0;
+
+    await user.save();
+
+    throw new ValidationError(
+      "Your verification code has expired. Please request a new code.",
+    );
+  }
+
+  const attempts = user.passwordResetOtpAttempts || 0;
+
+  // Stop after five incorrect attempts.
+  if (attempts >= 5) {
+    user.passwordResetOtpHash = undefined;
+    user.passwordResetOtpExpires = undefined;
+    user.passwordResetOtpAttempts = 0;
+
+    await user.save();
+
+    throw new ValidationError(
+      "Too many incorrect attempts. Please request a new code.",
+    );
+  }
+
+  // Hash the submitted OTP.
+  const submittedHash = hashOtp(normalizedOtp);
+
+  const storedBuffer = Buffer.from(user.passwordResetOtpHash, "hex");
+
+  const submittedBuffer = Buffer.from(submittedHash, "hex");
+
+  // Constant-time comparison.
+  const isValid =
+    storedBuffer.length === submittedBuffer.length &&
+    crypto.timingSafeEqual(storedBuffer, submittedBuffer);
+
+  if (!isValid) {
+    user.passwordResetOtpAttempts = attempts + 1;
+
+    if (user.passwordResetOtpAttempts >= 5) {
+      user.passwordResetOtpHash = undefined;
+      user.passwordResetOtpExpires = undefined;
+      user.passwordResetOtpAttempts = 0;
+
+      await user.save();
+
+      throw new ValidationError(
+        "Too many incorrect attempts. Please request a new code.",
+      );
+    }
+
+    const remaining = 5 - user.passwordResetOtpAttempts;
+
+    await user.save();
+
+    throw new ValidationError(
+      `Incorrect verification code. You have ${remaining} attempts remaining.`,
+    );
+  }
+
+  // Update password using your existing password hashing function.
+  user.passwordHash = await hashPassword(newPassword);
+
+  // Invalidate OTP after successful password reset.
+  user.passwordResetOtpHash = undefined;
+  user.passwordResetOtpExpires = undefined;
+  user.passwordResetOtpAttempts = 0;
+
+  await user.save();
+
+  return true;
 }
 
 /**
@@ -211,7 +381,7 @@ export async function updateProfile(
 }
 
 /**
- * Change a user's password.
+ * Change a user's password while logged in.
  */
 export async function changePassword(
   userId: string,
@@ -236,6 +406,11 @@ export async function changePassword(
   }
 
   user.passwordHash = await hashPassword(newPassword);
+
+  // Invalidate any outstanding password reset OTP.
+  user.passwordResetOtpHash = undefined;
+  user.passwordResetOtpExpires = undefined;
+  user.passwordResetOtpAttempts = 0;
 
   await user.save();
 

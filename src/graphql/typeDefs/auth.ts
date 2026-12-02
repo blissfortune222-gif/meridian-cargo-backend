@@ -56,7 +56,18 @@ export const authTypeDefs = `
     register(input: RegisterInput!): AuthPayload!
     login(input: LoginInput!): AuthPayload!
     logout: Boolean!
+
     updateProfile(input: UpdateProfileInput!): User!
     changePassword(input: ChangePasswordInput!): Boolean!
+
+    # Request a 6-digit password reset OTP by email
+    forgotPassword(email: String!): Boolean!
+
+    # Verify the OTP and set a new password
+    resetPasswordWithOtp(
+      email: String!
+      otp: String!
+      newPassword: String!
+    ): Boolean!
   }
 `;
