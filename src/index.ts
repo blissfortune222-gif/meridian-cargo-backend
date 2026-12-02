@@ -31,7 +31,12 @@ async function startServer(): Promise<void> {
 
   const allowedOrigins = [
     frontendUrl.replace(/\/$/, ""),
-    ...(env.isProduction ? [] : ["http://localhost:5173"]),
+    ...(env.isProduction
+      ? []
+      : [
+          "https://meridian-cargo-shipment.vercel.app",
+          "http://localhost:5173",
+        ]),
   ];
 
   // CORS must run before GraphQL and other routes.
