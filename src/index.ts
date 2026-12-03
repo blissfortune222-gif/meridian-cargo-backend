@@ -22,7 +22,7 @@ async function startServer(): Promise<void> {
     app.set("trust proxy", 1);
   }
 
-  const frontendUrl = env.frontendUrl.replace(/\/$/, "");
+  const frontendUrl = new URL(env.frontendUrl).origin;
 
   const allowedOrigins = [
     frontendUrl,
@@ -54,8 +54,11 @@ async function startServer(): Promise<void> {
 
         return callback(new Error("Origin not allowed by CORS"));
       },
+
       credentials: true,
+
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+
       allowedHeaders: ["Content-Type", "Authorization"],
     }),
   );

@@ -7,47 +7,41 @@ export async function sendPasswordResetOtp(
   email: string,
   otp: string,
 ): Promise<void> {
-  if (!env.resendApiKey) {
-    throw new Error("RESEND_API_KEY is missing.");
-  }
-
-  if (!env.resendFromEmail) {
-    throw new Error("RESEND_FROM_EMAIL is missing.");
-  }
-
-  try {
-    const { data, error } = await resend.emails.send({
-      from: env.resendFromEmail,
-      to: [email],
-      subject: "Your Meridian Cargo password reset code",
-      html: `
-        <div style="font-family:Arial,sans-serif;padding:30px;background:#f4f5f7;">
-          <div style="max-width:520px;margin:auto;background:white;padding:35px;border-radius:12px;">
-            <h2 style="color:#101c32;">Meridian Cargo</h2>
-            <h3>Password reset verification</h3>
-            <p>Use this verification code to reset your password:</p>
+  const { error } = await resend.emails.send({
+    from: env.resendFromEmail,
+    to: email,
+    subject: "Your Meridian Cargo password reset code",
+    html: `
+      <!DOCTYPE html>
+      <html>
+        <body style="margin:0;padding:30px;background:#f4f5f7;font-family:Arial,sans-serif;">
+          <div style="max-width:520px;margin:auto;background:#ffffff;padding:35px;border-radius:12px;">
+            <h2 style="color:#101c32;margin-top:0;">Meridian Cargo</h2>
+            <h3 style="color:#17243b;">Password reset verification</h3>
+            <p style="color:#555;line-height:1.6;">
+              We received a request to reset your Meridian Cargo password.
+              Enter the verification code below to continue.
+            </p>
             <div style="background:#101c32;color:#e7c77a;padding:22px;text-align:center;border-radius:8px;font-size:32px;font-weight:bold;letter-spacing:9px;">
               ${otp}
             </div>
-            <p>This code expires in 10 minutes.</p>
-            <p>If you did not request this, ignore this email.</p>
+            <p style="color:#555;line-height:1.6;">
+              This code expires in <strong>10 minutes</strong>.
+            </p>
+            <p style="color:#777;font-size:13px;">
+              If you did not request a password reset, you can safely ignore this email.
+            </p>
+            <hr style="border:0;border-top:1px solid #eee;margin:25px 0;" />
+            <p style="color:#999;font-size:12px;">Meridian Cargo · Moving Your World, One Shipment at a Time.</p>
           </div>
-        </div>
-      `,
-      text: `Your Meridian Cargo password reset code is ${otp}. It expires in 10 minutes.`,
-    });
+        </body>
+      </html>
+    `,
+    text: `Your Meridian Cargo password reset code is ${otp}. It expires in 10 minutes. If you did not request this, ignore this email.`,
+  });
 
-    if (error) {
-      console.error("[PASSWORD RESET] Resend rejected email:", error);
-      throw new Error(error.message || "Resend rejected the email.");
-    }
-
-    console.log("[PASSWORD RESET] Email accepted by Resend:", {
-      email,
-      messageId: data?.id,
-    });
-  } catch (error) {
-    console.error("[PASSWORD RESET] Email delivery error:", error);
-    throw error;
+  if (error) {
+    console.error("Resend email error:", error);
+    throw new Error("Unable to send the verification email.");
   }
 }
