@@ -25,8 +25,8 @@ async function startServer(): Promise<void> {
   const frontendUrl = new URL(env.frontendUrl).origin;
 
   const allowedOrigins = [
-    frontendUrl,
-    "https://meridian-cargo-shipment.vercel.app",
+    // frontendUrl,
+    "https://meridian-cargo-shipment.vercel.app/",
     "http://localhost:5173",
   ];
 
